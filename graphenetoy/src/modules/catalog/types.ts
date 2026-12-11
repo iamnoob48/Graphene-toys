@@ -55,6 +55,9 @@ export type ProductCard = {
   image: ImageDto | null;
 };
 
+/** A newest toy for the landing hero: public content only, no price or stock. */
+export type NewArrival = { slug: string; name: string; categoryName: string; image: { url: string; alt: string } };
+
 export type ProductSort = "relevance" | "newest" | "price_asc" | "price_desc" | "name_asc";
 
 export type ProductListResponse = {
@@ -141,4 +144,17 @@ export type BagVariantDto = {
   availability: Availability;
   /** min(sellable stock, MAX_LINE_QTY); 0 when sold out. */
   maxQty: number;
+};
+
+/** Header search suggestions (ADR-032): matching types (categories) and the best few toys. */
+export type SearchSuggestions = {
+  types: { slug: string; name: string; parentName: string | null }[];
+  products: {
+    slug: string;
+    name: string;
+    categoryName: string;
+    pricePaise: number;
+    priceVaries: boolean;
+    image: { url: string; alt: string } | null;
+  }[];
 };

@@ -1,12 +1,15 @@
 "use client";
 
 import Image from "next/image";
-import { Heart, SearchX, ShoppingCart, X } from "lucide-react";
+import Link from "next/link";
+import { ArrowRight, Heart, LoaderCircle, SearchX, ShoppingCart, X } from "lucide-react";
+import { useTransition } from "react";
 
 import { formatInr } from "@/lib/money";
 import { cn } from "@/lib/utils";
 import { AGE_LABELS, SITE_IMAGES, type SampleToy } from "@/modules/catalog/sample-toys";
 
+import { BrowseForKid } from "./browse-for-kid";
 import { useStorefront, type AgeFilter } from "./storefront-provider";
 
 const AGE_CHIPS: { age: AgeFilter; label: string; idle: string }[] = [
@@ -39,23 +42,30 @@ export function FeaturedToys() {
 
   return (
     <section id="featured-toys" className="mx-auto max-w-7xl scroll-mt-24 px-gutter-md py-section-lg lg:px-page-margin">
-      <div className="mb-gutter-xl flex flex-col justify-between gap-6 lg:flex-row lg:items-end">
-        <div className="flex items-center gap-3.5">
-          <Image
-            src={SITE_IMAGES.curated}
-            alt=""
-            width={96}
-            height={96}
-            className="h-12 w-12 shrink-0 rounded-2xl border-2 border-amber-300 object-cover shadow-sm"
-          />
-          <div className="flex flex-col gap-1">
-            <h2 className="font-headline text-headline-lg-mobile text-balance text-light-on-surface lg:text-headline-lg">
-              Curated toys
-            </h2>
-            <p className="font-body text-body-md text-light-on-surface-variant" aria-live="polite">
-              Showing {filteredToys.length} of {toys.length} toys
-            </p>
+      {/* Title on the left, "Shop for a kid" on the right; age chips in a row underneath. */}
+      <div className="mb-gutter-xl flex flex-col gap-5">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="flex items-center gap-3.5">
+            <Image
+              src={SITE_IMAGES.curated}
+              alt=""
+              width={96}
+              height={96}
+              className="h-12 w-12 shrink-0 rounded-2xl border-2 border-amber-300 object-cover shadow-sm"
+            />
+            <div className="flex flex-col gap-1">
+              <h2
+                data-xmas-cap="heading"
+                className="font-headline text-headline-lg-mobile text-balance text-light-on-surface lg:text-headline-lg"
+              >
+                Curated toys
+              </h2>
+              <p className="font-body text-body-md text-light-on-surface-variant" aria-live="polite">
+                Showing {filteredToys.length} of {toys.length} toys
+              </p>
+            </div>
           </div>
+          <BrowseForKid age={age} onPick={filterByAge} />
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5" role="group" aria-label="Filter by age group">
@@ -117,6 +127,19 @@ export function FeaturedToys() {
           </button>
         </div>
       )}
+
+      <div className="mt-gutter-xl flex justify-center">
+        <Link
+          href="/shop"
+          className="group/more inline-flex items-center gap-2 rounded-full bg-light-primary px-7 py-3 font-body text-label-lg text-light-on-primary transition-colors duration-[120ms] ease-out hover:bg-light-primary-container focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-primary focus-visible:ring-offset-2 active:scale-95"
+        >
+          View more
+          <ArrowRight
+            className="size-4 transition-transform duration-200 ease-out group-hover/more:translate-x-1"
+            aria-hidden="true"
+          />
+        </Link>
+      </div>
     </section>
   );
 }
@@ -141,6 +164,9 @@ function ProductCard({ toy, delayMs }: { toy: SampleToy; delayMs: number }) {
   const { wishlist, toggleWishlist, addToBag, surpriseId } = useStorefront();
   const saved = wishlist.has(toy.id);
   const surprise = surpriseId === toy.id;
+  // Sample toy ids match catalogue slugs: open the real product page.
+  const href = `/shop/${toy.id}`;
+  const [adding, startAdding] = useTransition();
 
   return (
     <article
@@ -154,16 +180,19 @@ function ProductCard({ toy, delayMs }: { toy: SampleToy; delayMs: number }) {
     >
       <div className="flex flex-col gap-3">
         <div className="relative h-48 w-full overflow-hidden rounded-md bg-light-surface-container-low">
-          <Image
-            src={toy.image}
-            alt={toy.name}
-            fill
-            sizes="(min-width: 1280px) 280px, (min-width: 1024px) 25vw, (min-width: 640px) 50vw, 100vw"
-            style={{ objectPosition: toy.imagePosition }}
-            className="object-cover transition-transform duration-200 ease-card group-hover:scale-105"
-          />
+          {/* Same destination as the name link below, so keep it out of the tab order. */}
+          <Link href={href} tabIndex={-1} aria-hidden="true" className="absolute inset-0">
+            <Image
+              src={toy.image}
+              alt=""
+              fill
+              sizes="(min-width: 1280px) 280px, (min-width: 1024px) 25vw, (min-width: 640px) 50vw, 100vw"
+              style={{ objectPosition: toy.imagePosition }}
+              className="object-cover transition-transform duration-200 ease-card group-hover:scale-105"
+            />
+          </Link>
           {surprise && (
-            <span className="absolute top-2.5 left-2.5 animate-float-slow rounded-full bg-light-secondary px-2.5 py-1 font-mono text-[11px] text-light-on-secondary">
+            <span className="pointer-events-none absolute top-2.5 left-2.5 animate-float-slow rounded-full bg-light-secondary px-2.5 py-1 font-mono text-[11px] text-light-on-secondary">
               Surprise Pick!
             </span>
           )}
@@ -187,7 +216,14 @@ function ProductCard({ toy, delayMs }: { toy: SampleToy; delayMs: number }) {
               {toy.rating} ★ ({toy.reviews})
             </span>
           </div>
-          <h3 className="font-headline text-title-md text-light-on-surface">{toy.name}</h3>
+          <h3 className="font-headline text-title-md text-light-on-surface">
+            <Link
+              href={href}
+              className="rounded-sm underline-offset-4 transition-colors duration-[120ms] hover:text-light-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-primary"
+            >
+              {toy.name}
+            </Link>
+          </h3>
           <p className="font-body text-body-md text-light-on-surface-variant">{toy.description}</p>
         </header>
       </div>
@@ -195,11 +231,17 @@ function ProductCard({ toy, delayMs }: { toy: SampleToy; delayMs: number }) {
         <span className="font-headline text-title-lg text-light-on-surface tabular-nums">{formatInr(toy.pricePaise)}</span>
         <button
           type="button"
-          onClick={() => addToBag(toy.id)}
+          onClick={() => startAdding(() => addToBag(toy.id))}
+          disabled={adding}
+          aria-busy={adding || undefined}
           aria-label={`Add ${toy.name} to bag`}
-          className="inline-flex items-center justify-center gap-1.5 rounded-full bg-light-primary px-4 py-2 font-body text-label-lg text-light-on-primary transition-colors duration-[120ms] ease-out hover:bg-light-primary-container active:scale-95"
+          className="inline-flex items-center justify-center gap-1.5 rounded-full bg-light-primary px-4 py-2 font-body text-label-lg text-light-on-primary transition-colors duration-[120ms] ease-out hover:bg-light-primary-container active:scale-95 disabled:opacity-70"
         >
-          <ShoppingCart className="size-4" aria-hidden="true" />
+          {adding ? (
+            <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />
+          ) : (
+            <ShoppingCart className="size-4" aria-hidden="true" />
+          )}
           <span>Add</span>
         </button>
       </footer>

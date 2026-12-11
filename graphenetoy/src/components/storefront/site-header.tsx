@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronRight, Heart, Menu, ScanSearch, ShoppingBag, UserRound, X } from "lucide-react";
+import { ChevronDown, ChevronRight, Heart, Menu, ShoppingBag, UserRound, X } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -8,17 +8,33 @@ import { createPortal } from "react-dom";
 import { cn } from "@/lib/utils";
 
 import { BrandLogo } from "./brand-logo";
+import { MegaMenuPanel, type MegaMenuId } from "./nav-mega-menu";
+import { SearchBox } from "./search-box";
 import { useStorefront } from "./storefront-provider";
 
+/** Nav items that open a mega menu on hover (desktop). */
+const MEGA_TRIGGERS = [
+  { id: "shop", label: "Shop all", kind: "bag", href: "/shop" },
+  { id: "ages", label: "Ages", kind: "chick", href: "/shop" },
+  { id: "categories", label: "Categories", kind: "block", href: "/shop" },
+  { id: "bestsellers", label: "Bestsellers", kind: "star", href: "/bestsellers" },
+  { id: "gifts", label: "Gifts", kind: "gift", href: "/gifts" },
+] as const satisfies readonly { id: MegaMenuId; label: string; kind: string; href: string }[];
+
+/** Matches the `mega-lift` roll-up in nav-mega-menu.tsx. */
+const MEGA_CLOSE_MS = 260;
+/** Grace period after the pointer leaves the header, so a brief slip doesn't close it. */
+const MEGA_LEAVE_MS = 180;
+
 const navLinkClass =
-  "group inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1.5 font-body text-label-lg font-bold text-light-on-surface transition-[background-color,color,translate,box-shadow] duration-200 ease-out hover:-translate-y-0.5 hover:bg-light-surface-container-lowest hover:text-light-primary hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-primary";
+  "sky-ink group inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1.5 font-body text-label-lg font-bold text-light-on-surface transition-[background-color,color,translate,box-shadow] duration-200 ease-out hover:-translate-y-0.5 hover:bg-light-surface-container-lowest hover:text-light-primary hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-primary";
 
 const iconButtonClass =
-  "group/icon inline-flex size-10 items-center justify-center rounded-xl bg-light-surface-container-lowest text-light-on-surface-variant shadow-sm ring-1 ring-black/5 transition-[background-color,color,translate,box-shadow,scale] duration-200 ease-out hover:-translate-y-0.5 hover:shadow-md active:translate-y-0 active:scale-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-primary";
+  "sky-ink group/icon inline-flex size-10 items-center justify-center rounded-xl bg-light-surface-container-lowest text-light-on-surface-variant shadow-sm ring-1 ring-black/5 transition-[background-color,color,translate,box-shadow,scale] duration-200 ease-out hover:-translate-y-0.5 hover:shadow-md active:translate-y-0 active:scale-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-primary";
 
 export function AnnouncementBar({ showKidTested = true }: { showKidTested?: boolean }) {
   return (
-    <div className="bg-light-primary px-4 py-2 text-center text-light-on-primary">
+    <div data-xmas-bar className="bg-light-primary px-4 py-2 text-center text-light-on-primary">
       <p className="font-body text-label-sm">
         Free shipping over ₹999 · {showKidTested ? "Kid-tested, parent-approved · " : ""}Gift-ready boxes
       </p>
@@ -26,13 +42,102 @@ export function AnnouncementBar({ showKidTested = true }: { showKidTested?: bool
   );
 }
 
-/** `current="shop"` highlights the Shop all link on /shop pages. */
-export function SiteHeader({ current }: { current?: "shop" } = {}) {
+/** Pages with their own nav item. */
+type CurrentPage = "shop" | "bestsellers" | "gifts";
+/** On these pages their nav item is underlined and opens no hover menu. */
+const UNDERLINED_PAGES: readonly CurrentPage[] = ["bestsellers", "gifts"];
+
+/**
+ * `current` marks the page's nav item: "shop" highlights Shop all on /shop pages; "bestsellers" and "gifts" underline theirs and turn off its hover menu.
+ * `transparent` (landing page): no background while at the top, so the hero's sky shows
+ * through; frosted again once the page scrolls or a menu opens. Publishes its height as
+ * `--site-header-h` so the hero can slide up underneath it.
+ */
+export function SiteHeader({ current, transparent = false }: { current?: CurrentPage; transparent?: boolean } = {}) {
   const { query, setQuery, wishlist, favouritesOpen, openFavourites, bagCount, bagBump, openBag } =
     useStorefront();
   const searchRef = useRef<HTMLInputElement>(null);
   const onShop = current === "shop";
   const [menuOpen, setMenuOpen] = useState(false);
+  // Desktop mega menu: opens on hover (or keyboard focus) of a nav item and covers the page
+  // below the header. Stays open while the pointer is anywhere over the header or the panel
+  // (the panel is inside <header>), and rolls up shortly after the pointer leaves.
+  const [mega, setMega] = useState<MegaMenuId | null>(null);
+  const [megaClosing, setMegaClosing] = useState(false);
+  const [megaTop, setMegaTop] = useState(0);
+  const headerRef = useRef<HTMLElement>(null);
+  const [scrolled, setScrolled] = useState(false);
+  useEffect(() => {
+    if (!transparent) return;
+    const header = headerRef.current;
+    const root = document.documentElement;
+    const onScroll = () => setScrolled(window.scrollY > 24);
+    onScroll();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    const observer = new ResizeObserver(() => {
+      if (header) root.style.setProperty("--site-header-h", `${header.offsetHeight}px`);
+    });
+    if (header) observer.observe(header);
+    return () => {
+      window.removeEventListener("scroll", onScroll);
+      observer.disconnect();
+      root.style.removeProperty("--site-header-h");
+    };
+  }, [transparent]);
+  /** Landing page with no menu open: clear at the top, frosted glass once scrolled. */
+  const see = transparent && !mega && !menuOpen;
+  /** Icon buttons with no fill while the header is see-through. */
+  const clearIcon = see && "bg-transparent shadow-none ring-0 hover:bg-white/40";
+  const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const leaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  function clearMegaTimers() {
+    if (closeTimer.current) clearTimeout(closeTimer.current);
+    if (leaveTimer.current) clearTimeout(leaveTimer.current);
+  }
+
+  function openMega(id: MegaMenuId) {
+    clearMegaTimers();
+    setMegaTop(headerRef.current?.getBoundingClientRect().bottom ?? 0);
+    setMegaClosing(false);
+    setMega(id);
+  }
+
+  /** Rolls the panel up, then unmounts it. `instant` skips the roll-up (e.g. on navigation). */
+  function closeMega(instant = false) {
+    clearMegaTimers();
+    if (instant || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      setMega(null);
+      setMegaClosing(false);
+      return;
+    }
+    setMegaClosing(true);
+    closeTimer.current = setTimeout(() => {
+      setMega(null);
+      setMegaClosing(false);
+    }, MEGA_CLOSE_MS);
+  }
+
+  // Close on Escape; keep the panel's height right while it's open.
+  useEffect(() => {
+    if (!mega || megaClosing) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") closeMega();
+    };
+    const measure = () => setMegaTop(headerRef.current?.getBoundingClientRect().bottom ?? 0);
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("scroll", measure, { passive: true });
+    window.addEventListener("resize", measure);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("scroll", measure);
+      window.removeEventListener("resize", measure);
+    };
+    // closeMega only touches refs and state setters.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mega, megaClosing]);
+
+  useEffect(() => clearMegaTimers, []);
 
   // "/" jumps to search from anywhere on the page (unless already typing).
   useEffect(() => {
@@ -48,7 +153,36 @@ export function SiteHeader({ current }: { current?: "shop" } = {}) {
   }, []);
 
   return (
-    <header className="sticky top-0 z-30 bg-light-surface/95 backdrop-blur-sm">
+    <header
+      ref={headerRef}
+      onPointerEnter={() => {
+        if (leaveTimer.current) clearTimeout(leaveTimer.current);
+      }}
+      onPointerLeave={(event) => {
+        if (event.pointerType !== "mouse" || !mega || megaClosing) return;
+        leaveTimer.current = setTimeout(() => closeMega(), MEGA_LEAVE_MS);
+      }}
+      onBlur={(event) => {
+        // Keyboard: close once focus moves out of the header and panel.
+        if (mega && !event.currentTarget.contains(event.relatedTarget as Node | null)) closeMega(true);
+      }}
+      data-sky-clear={see && !scrolled ? "" : undefined}
+      className={cn(
+        "sticky top-0 z-30 transition-[background-color,backdrop-filter,box-shadow] duration-300",
+        see ? "bg-transparent" : "bg-light-surface/95 shadow-sm backdrop-blur-sm",
+      )}
+    >
+      {/* Landing page, scrolled: frosted glass that fades out below the bar instead of
+          ending in a hard edge (the blur layer reaches past the header and is masked). */}
+      {transparent && (
+        <div
+          aria-hidden="true"
+          className={cn(
+            "pointer-events-none absolute inset-x-0 top-0 -bottom-10 -z-10 bg-linear-to-b from-white/45 via-white/25 to-transparent backdrop-blur-md backdrop-saturate-150 transition-opacity duration-300 [mask-image:linear-gradient(to_bottom,black_50%,transparent)]",
+            see && scrolled ? "opacity-100" : "opacity-0",
+          )}
+        />
+      )}
       <div className="relative mx-auto flex max-w-7xl items-center justify-between gap-5 px-gutter-md py-4 lg:px-page-margin">
         {/* Below lg: menu button on the left, logo centred. */}
         <button
@@ -57,84 +191,81 @@ export function SiteHeader({ current }: { current?: "shop" } = {}) {
           aria-label="Open menu"
           aria-expanded={menuOpen}
           aria-controls="mobile-menu"
-          className={cn(iconButtonClass, "hover:text-light-primary lg:hidden")}
+          className={cn(iconButtonClass, "hover:text-light-primary lg:hidden", clearIcon)}
         >
           <Menu className="size-5 transition-transform duration-200 ease-out group-hover/icon:scale-110" aria-hidden="true" />
         </button>
 
         <Link
           href="/#top"
-          className="flex shrink-0 items-center gap-2.5 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-primary max-lg:absolute max-lg:left-1/2 max-lg:-translate-x-1/2"
+          className="group flex shrink-0 items-center gap-2.5 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-primary max-lg:absolute max-lg:left-1/2 max-lg:-translate-x-1/2"
         >
-          <BrandLogo preload />
-          <span className="hidden font-headline text-title-lg tracking-tight text-light-on-surface sm:inline">
+          <BrandLogo size="lg" preload pop />
+          <span className="sky-ink hidden font-headline text-title-lg tracking-tight text-light-on-surface sm:inline">
             Graphene Toys
           </span>
         </Link>
 
         <nav aria-label="Primary" className="hidden shrink-0 items-center gap-2 lg:flex">
-          <Link
-            href="/shop"
-            aria-current={onShop ? "page" : undefined}
-            className={cn(navLinkClass, onShop && "bg-light-surface-container-lowest text-light-primary shadow-sm")}
-          >
-            <NavBuddy kind="bag" />
-            Shop all
-          </Link>
-          <Link href="/#shop-by-age" className={navLinkClass}>
-            <NavBuddy kind="chick" />
-            Ages
-          </Link>
-          <Link href="/#toy-categories" className={navLinkClass}>
-            <NavBuddy kind="block" />
-            Categories
-          </Link>
-          <Link href="/#bestsellers" className={navLinkClass}>
-            <NavBuddy kind="star" />
-            Bestsellers
-          </Link>
-          <Link href="/#gift-promise" className={navLinkClass}>
-            <NavBuddy kind="gift" />
-            Gifts
-          </Link>
+          {MEGA_TRIGGERS.map((item) => {
+            const open = mega === item.id && !megaClosing;
+            // Already on this item's page: underline it, no hover menu or hover effect.
+            const here = current === item.id && UNDERLINED_PAGES.includes(item.id);
+            if (here) {
+              return (
+                <Link
+                  key={item.id}
+                  href={item.href}
+                  aria-current="page"
+                  onPointerEnter={() => mega && !megaClosing && closeMega()}
+                  onFocus={() => mega && !megaClosing && closeMega()}
+                  className="sky-ink inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1.5 font-body text-label-lg font-bold text-light-primary underline decoration-2 underline-offset-[6px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-primary"
+                >
+                  <NavBuddy kind={item.kind} />
+                  {item.label}
+                </Link>
+              );
+            }
+            return (
+              <Link
+                key={item.id}
+                href={item.href}
+                // Hover opens the menu; a click still follows the link.
+                onPointerEnter={(event) => {
+                  if (event.pointerType === "mouse") openMega(item.id);
+                }}
+                onFocus={() => openMega(item.id)}
+                onClick={() => closeMega(true)}
+                aria-expanded={open}
+                aria-controls={open ? `mega-${item.id}` : undefined}
+                aria-current={item.id === "shop" && onShop ? "page" : undefined}
+                className={cn(
+                  navLinkClass,
+                  ((item.id === "shop" && onShop) || open) &&
+                    "bg-light-surface-container-lowest text-light-primary shadow-sm",
+                )}
+              >
+                <NavBuddy kind={item.kind} />
+                {item.label}
+                <ChevronDown
+                  className={cn("size-3.5 transition-transform duration-300 ease-out", open && "rotate-180")}
+                  aria-hidden="true"
+                />
+              </Link>
+            );
+          })}
         </nav>
 
         <div className="flex items-center justify-end gap-3 lg:flex-1 lg:flex-initial">
-          <form
-            role="search"
-            onSubmit={(event) => {
-              event.preventDefault();
-              document.getElementById("featured-toys")?.scrollIntoView({ behavior: "smooth", block: "start" });
-            }}
-            className="group/search hidden w-full max-w-xs items-center gap-2 rounded-full bg-light-surface-container-low py-1.5 pr-2 pl-1.5 shadow-sm transition-[background-color,box-shadow] duration-200 ease-out focus-within:bg-light-surface-container-lowest focus-within:shadow-ambient focus-within:ring-2 focus-within:ring-light-primary lg:flex"
-          >
-            <button
-              type="submit"
-              aria-label="Submit search"
-              className="inline-flex size-8 shrink-0 items-center justify-center rounded-full bg-amber-200 text-amber-950 shadow-sm transition-transform duration-200 ease-out group-focus-within/search:-rotate-12 group-focus-within/search:bg-light-primary group-focus-within/search:text-light-on-primary hover:scale-110 active:scale-90"
-            >
-              <ScanSearch className="size-[18px]" aria-hidden="true" />
-            </button>
-            <input
-              ref={searchRef}
-              type="search"
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              aria-label="Search toys, ages, or brands"
-              aria-keyshortcuts="/"
-              placeholder="Search robots, blocks, plush..."
-              className="w-full border-none bg-transparent p-0 font-body text-body-md text-light-on-surface outline-none placeholder:text-light-outline"
-            />
-            <kbd
-              aria-hidden="true"
-              className="rounded-sm bg-light-surface-container px-1.5 py-0.5 font-mono text-[11px] text-light-on-surface-variant transition-opacity duration-150 group-focus-within/search:opacity-0"
-            >
-              /
-            </kbd>
-          </form>
+          <SearchBox variant="desktop" query={query} setQuery={setQuery} inputRef={searchRef} />
 
           {/* One tidy tray for the account actions, like the Ages/Gifts buddies' toy box. */}
-          <div className="flex items-center gap-3 rounded-2xl bg-light-surface-container-low px-3 py-2 shadow-sm sm:gap-4 sm:px-4">
+          <div
+            className={cn(
+              "flex items-center gap-3 rounded-2xl px-3 py-2 transition-[background-color,box-shadow] duration-300 sm:gap-4 sm:px-4",
+              see ? "bg-transparent" : "bg-light-surface-container-low shadow-sm",
+            )}
+          >
             <button
               type="button"
               aria-label={`Open favourites, ${wishlist.size} saved`}
@@ -143,6 +274,7 @@ export function SiteHeader({ current }: { current?: "shop" } = {}) {
               className={cn(
                 iconButtonClass,
                 "relative hover:text-light-secondary",
+                clearIcon,
                 favouritesOpen && "bg-rose-100 text-light-secondary ring-rose-200",
               )}
             >
@@ -164,7 +296,7 @@ export function SiteHeader({ current }: { current?: "shop" } = {}) {
             <Link
               href="/account"
               aria-label="My account"
-              className={cn(iconButtonClass, "hidden hover:text-light-primary lg:inline-flex")}
+              className={cn(iconButtonClass, "hidden hover:text-light-primary lg:inline-flex", clearIcon)}
             >
               <UserRound
                 className="size-5 transition-transform duration-200 ease-out group-hover/icon:-translate-y-0.5"
@@ -176,7 +308,11 @@ export function SiteHeader({ current }: { current?: "shop" } = {}) {
               type="button"
               onClick={openBag}
               aria-label={`Open bag, ${bagCount} ${bagCount === 1 ? "item" : "items"}`}
-              className={cn(iconButtonClass, "relative bg-light-primary text-light-on-primary ring-0 shadow-sky-700/25 hover:bg-light-primary-container hover:text-light-on-primary")}
+              className={cn(
+                iconButtonClass,
+                "relative bg-light-primary text-light-on-primary ring-0 shadow-sky-700/25 hover:bg-light-primary-container hover:text-light-on-primary",
+                see && "bg-transparent text-light-on-surface-variant shadow-none hover:bg-white/40 hover:text-light-primary",
+              )}
             >
               <ShoppingBag
                 className="size-5 transition-transform duration-200 ease-out group-hover/icon:-rotate-12"
@@ -196,12 +332,26 @@ export function SiteHeader({ current }: { current?: "shop" } = {}) {
         </div>
       </div>
 
+      {/* Desktop mega menu, drops down from the header's bottom edge. */}
+      {mega && (
+        <div className="hidden lg:block">
+          <MegaMenuPanel
+            id={mega}
+            closing={megaClosing}
+            top={megaTop}
+            onNavigate={() => closeMega(true)}
+            onEmptyHover={() => !megaClosing && closeMega()}
+          />
+        </div>
+      )}
+
       {/* Portalled to <body>: the header's backdrop blur would otherwise clip a fixed overlay. */}
       {menuOpen &&
         createPortal(
           <MobileMenu
             onClose={() => setMenuOpen(false)}
             onShop={onShop}
+            current={current}
             query={query}
             setQuery={setQuery}
             savedCount={wishlist.size}
@@ -215,10 +365,10 @@ export function SiteHeader({ current }: { current?: "shop" } = {}) {
 
 const MENU_LINKS = [
   { href: "/shop", label: "Shop all", kind: "bag" },
-  { href: "/#shop-by-age", label: "Ages", kind: "chick" },
-  { href: "/#toy-categories", label: "Categories", kind: "block" },
-  { href: "/#bestsellers", label: "Bestsellers", kind: "star" },
-  { href: "/#gift-promise", label: "Gifts", kind: "gift" },
+  { href: "/shop", label: "Ages", kind: "chick" },
+  { href: "/shop", label: "Categories", kind: "block" },
+  { href: "/bestsellers", label: "Bestsellers", kind: "star" },
+  { href: "/gifts", label: "Gifts", kind: "gift" },
 ] as const;
 
 // Slide-in menu for phones and tablets: everything in the desktop navbar, plus search,
@@ -226,6 +376,7 @@ const MENU_LINKS = [
 function MobileMenu({
   onClose,
   onShop,
+  current,
   query,
   setQuery,
   savedCount,
@@ -233,6 +384,7 @@ function MobileMenu({
 }: {
   onClose: () => void;
   onShop: boolean;
+  current?: CurrentPage;
   query: string;
   setQuery: (query: string) => void;
   savedCount: number;
@@ -291,48 +443,28 @@ function MobileMenu({
           </button>
         </div>
 
-        <form
-          role="search"
-          onSubmit={(event) => {
-            event.preventDefault();
-            onClose();
-            document
-              .getElementById("featured-toys")
-              ?.scrollIntoView({ behavior: "smooth", block: "start" });
-          }}
-          className="flex items-center gap-2 rounded-full bg-light-surface-container-low py-1.5 pr-3 pl-1.5 shadow-sm transition-[background-color,box-shadow] duration-200 focus-within:bg-light-surface-container-lowest focus-within:shadow-ambient focus-within:ring-2 focus-within:ring-light-primary"
-        >
-          <span className="inline-flex size-8 shrink-0 items-center justify-center rounded-full bg-amber-200 text-amber-950">
-            <ScanSearch className="size-[18px]" aria-hidden="true" />
-          </span>
-          <input
-            type="search"
-            enterKeyHint="search"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            aria-label="Search toys, ages, or brands"
-            placeholder="Search robots, blocks, plush..."
-            className="w-full border-none bg-transparent p-0 font-body text-body-md text-light-on-surface outline-none placeholder:text-light-outline"
-          />
-        </form>
+        <SearchBox variant="mobile" query={query} setQuery={setQuery} onNavigate={onClose} />
 
         <nav aria-label="Menu">
           <ul className="flex flex-col gap-1">
             {MENU_LINKS.map((link, i) => {
-              const current = link.href === "/shop" && onShop;
+              const here =
+                (link.label === "Shop all" && onShop) ||
+                (link.href === "/bestsellers" && current === "bestsellers") ||
+                (link.href === "/gifts" && current === "gifts");
               return (
                 <li
-                  key={link.href}
+                  key={link.label}
                   style={{ animationDelay: `${60 + i * 40}ms` }}
                   className="animate-pop-in"
                 >
                   <Link
                     href={link.href}
                     onClick={onClose}
-                    aria-current={current ? "page" : undefined}
+                    aria-current={here ? "page" : undefined}
                     className={cn(
                       rowClass,
-                      current &&
+                      here &&
                         "bg-light-surface-container-lowest text-light-primary shadow-sm",
                     )}
                   >
